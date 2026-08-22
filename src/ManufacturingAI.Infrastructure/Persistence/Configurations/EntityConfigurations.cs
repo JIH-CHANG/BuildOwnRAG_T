@@ -21,6 +21,7 @@ public class TenantConfiguration : IEntityTypeConfiguration<Tenant>
             s.Property(x => x.LLMModel).HasMaxLength(128);
             s.Property(x => x.EmbeddingModel).HasMaxLength(128);
             s.Property(x => x.EmbeddingDimensions).HasDefaultValue(0);
+            s.Property(x => x.EmbeddingModelSignature).HasMaxLength(192).HasDefaultValue(string.Empty);
             // Store as string; read legacy "Markdown" rows as Lite (the mode was renamed).
             s.Property(x => x.RetrievalMode)
                 .HasConversion(

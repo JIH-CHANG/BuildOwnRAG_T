@@ -1,3 +1,4 @@
+using Hangfire;
 using Lucene.Net.Analysis.Standard;
 using Lucene.Net.Documents;
 using Lucene.Net.Index;
@@ -15,7 +16,8 @@ public class HybridRetriever(
     IVectorStore vectorStore,
     IEmbeddingService embeddingService,
     IDocumentChunkRepository chunkRepository,
-    ITenantVectorService tenantVectorService) : IHybridRetriever
+    ITenantVectorService tenantVectorService,
+    IBackgroundJobClient jobClient) : IHybridRetriever
 {
     private const int RrfK = 60;
 
@@ -29,12 +31,21 @@ public class HybridRetriever(
         // Ensure the collection exists with the correct dimensions.
         // On first ever query this creates the collection; on subsequent calls it is a no-op.
         var (collectionName, migrationRequired) = await tenantVectorService.EnsureDimensionsCompatibleAsync(
-            request.TenantId, queryVector.Length, ct);
+            request.TenantId, queryVector.Length, embeddingService.ModelSignature, ct);
 
-        // The collection holds vectors of a different dimension than the current
-        // embedding model produces; searching it would fail inside Qdrant.
+        // The collection holds vectors from a different embedding model (dimension and/or
+        // model signature mismatch) than the one now configured; searching it would either
+        // fail inside Qdrant or silently mix incompatible vector spaces. Unlike ingest, a
+        // query can't just embed-and-retry later, so it enqueues the same migration ingest
+        // would have and reports "not ready yet" — the *next* query after the job completes
+        // succeeds normally. ReingestJob de-dupes concurrent enqueues from multiple queries
+        // hitting this at once (see its DisableConcurrentExecution + up-to-date check).
         if (migrationRequired)
+        {
+            jobClient.Enqueue<IReingestJob>(job =>
+                job.MigrateCollectionAsync(request.TenantId, queryVector.Length, CancellationToken.None));
             throw new MigrationInProgressException(request.TenantId);
+        }
 
         var filters = request.Filters ?? new Dictionary<string, object> { ["tenantId"] = request.TenantId.ToString() };
         var vectorResults = (await vectorStore.SearchAsync(collectionName, queryVector, request.TopK * 2, filters, ct)).ToList();

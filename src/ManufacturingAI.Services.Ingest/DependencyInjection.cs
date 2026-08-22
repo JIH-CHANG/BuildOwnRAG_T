@@ -1,5 +1,6 @@
 using Hangfire;
 using Hangfire.PostgreSql;
+using ManufacturingAI.Core.Interfaces;
 using ManufacturingAI.Core.Models;
 using ManufacturingAI.Core.Parser;
 using Microsoft.Extensions.Configuration;
@@ -39,6 +40,9 @@ public static class DependencyInjection
         services.AddScoped<SyncSchedulerJob>();
         services.AddScoped<ConnectorSyncScheduler>();
         services.AddScoped<ReingestJob>();
+        // Also exposed via the Core abstraction so ManufacturingAI.Core.RAG (which this
+        // project depends on) can enqueue a migration without a circular project reference.
+        services.AddScoped<IReingestJob>(sp => sp.GetRequiredService<ReingestJob>());
         services.AddHostedService<FolderWatcherService>();
         services.AddHostedService<RedisStreamConsumerGroupInitializer>();
 

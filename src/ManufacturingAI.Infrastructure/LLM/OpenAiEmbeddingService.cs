@@ -15,6 +15,10 @@ public class OpenAiEmbeddingService : IEmbeddingService
 
     public int Dimensions { get; }
 
+    public string ModelSignature => Runtime.EmbeddingModel.NullIfEmpty()
+        ?? _config["LLM:EmbeddingModel"]
+        ?? "text-embedding-3-small";
+
     public OpenAiEmbeddingService(IConfiguration config, LlmRuntimeConfig runtime)
     {
         _config = config;

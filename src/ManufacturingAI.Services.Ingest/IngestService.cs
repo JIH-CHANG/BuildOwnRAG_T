@@ -186,7 +186,8 @@ public class IngestService(
                 // because different models (e.g. gemini-embedding-2 vs text-embedding-004) return different dims.
                 var actualDimensions = vectors.Count > 0 ? vectors[0].Length : embeddingService.Dimensions;
                 var (collectionName, migrationRequired) =
-                    await tenantVectorService.EnsureDimensionsCompatibleAsync(tenantId, actualDimensions, ct);
+                    await tenantVectorService.EnsureDimensionsCompatibleAsync(
+                        tenantId, actualDimensions, embeddingService.ModelSignature, ct);
 
                 if (migrationRequired)
                 {

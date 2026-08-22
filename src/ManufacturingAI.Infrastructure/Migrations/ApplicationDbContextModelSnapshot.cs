@@ -17,7 +17,7 @@ namespace ManufacturingAI.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.28")
+                .HasAnnotation("ProductVersion", "8.0.30")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -550,6 +550,13 @@ namespace ManufacturingAI.Infrastructure.Migrations
                                 .IsRequired()
                                 .HasMaxLength(128)
                                 .HasColumnType("character varying(128)");
+
+                            b1.Property<string>("EmbeddingModelSignature")
+                                .IsRequired()
+                                .ValueGeneratedOnAdd()
+                                .HasMaxLength(192)
+                                .HasColumnType("character varying(192)")
+                                .HasDefaultValue("");
 
                             b1.Property<string>("EmbeddingProvider")
                                 .IsRequired()

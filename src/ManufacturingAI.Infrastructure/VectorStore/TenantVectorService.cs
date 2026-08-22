@@ -56,7 +56,7 @@ public class TenantVectorService(
     }
 
     public async Task<(string CollectionName, bool MigrationRequired)> EnsureDimensionsCompatibleAsync(
-        Guid tenantId, int dimensions, CancellationToken ct = default)
+        Guid tenantId, int dimensions, string modelSignature = "", CancellationToken ct = default)
     {
         var tenant = await tenantRepository.GetByIdAsync(tenantId, ct);
         if (tenant is null)
@@ -67,31 +67,55 @@ public class TenantVectorService(
 
         var collectionName = GetCollectionName(tenantId, tenant.CollectionVersion);
 
-        // First ingest for this tenant: record dimensions and ensure collection
+        // First ingest for this tenant: record dimensions + signature and ensure collection
         if (tenant.Settings.EmbeddingDimensions == 0)
         {
             tenant.Settings.EmbeddingDimensions = dimensions;
+            tenant.Settings.EmbeddingModelSignature = modelSignature;
             await tenantRepository.UpdateAsync(tenant, ct);
             await vectorStore.EnsureCollectionAsync(collectionName, dimensions, ct);
             logger.LogInformation(
-                "Tenant {TenantId}: initialized collection '{Name}' with {Dims} dims",
-                tenantId, collectionName, dimensions);
+                "Tenant {TenantId}: initialized collection '{Name}' with {Dims} dims ({Signature})",
+                tenantId, collectionName, dimensions, modelSignature);
             return (collectionName, false);
         }
 
-        // Dimensions unchanged: idempotent check
-        if (tenant.Settings.EmbeddingDimensions == dimensions)
+        // Dimensions changed: always a migration, regardless of signature.
+        if (tenant.Settings.EmbeddingDimensions != dimensions)
         {
-            await vectorStore.EnsureCollectionAsync(collectionName, dimensions, ct);
-            return (collectionName, false);
+            logger.LogWarning(
+                "Tenant {TenantId}: embedding dimension mismatch — stored={Old}, current={New}. " +
+                "Migration required.",
+                tenantId, tenant.Settings.EmbeddingDimensions, dimensions);
+            return (collectionName, true);
         }
 
-        // Dimensions changed: caller must enqueue a migration job
-        logger.LogWarning(
-            "Tenant {TenantId}: embedding dimension mismatch — stored={Old}, current={New}. " +
-            "Migration required.",
-            tenantId, tenant.Settings.EmbeddingDimensions, dimensions);
+        // Dimensions match, but the model itself may have changed to a different model that
+        // happens to produce the same dimension (e.g. two different 768-dim embedding models).
+        // Vectors from those models aren't comparable even though Qdrant would accept both —
+        // relying on dimensions alone would silently mix incompatible vector spaces.
+        var storedSignature = tenant.Settings.EmbeddingModelSignature;
+        if (!string.IsNullOrEmpty(modelSignature))
+        {
+            if (string.IsNullOrEmpty(storedSignature))
+            {
+                // Backfill: tenant predates this field. Trust the dimension match and record
+                // the signature now so future swaps are caught.
+                tenant.Settings.EmbeddingModelSignature = modelSignature;
+                await tenantRepository.UpdateAsync(tenant, ct);
+            }
+            else if (storedSignature != modelSignature)
+            {
+                logger.LogWarning(
+                    "Tenant {TenantId}: embedding model changed — stored={Old}, current={New} " +
+                    "(same {Dims} dims, so dimension check alone would have missed this). " +
+                    "Migration required.",
+                    tenantId, storedSignature, modelSignature, dimensions);
+                return (collectionName, true);
+            }
+        }
 
-        return (collectionName, true);
+        await vectorStore.EnsureCollectionAsync(collectionName, dimensions, ct);
+        return (collectionName, false);
     }
 }

@@ -12,15 +12,30 @@ public class ReingestJob(
     IEmbeddingService embeddingService,
     IVectorStore vectorStore,
     ITenantVectorService tenantVectorService,
-    ILogger<ReingestJob> logger)
+    ILogger<ReingestJob> logger) : IReingestJob
 {
+    // Both the ingest path and the (much higher-concurrency) query path can enqueue this job —
+    // many concurrent queries can each observe the same dimension/signature mismatch and each
+    // enqueue a migration before the first one has fixed it. DisableConcurrentExecution
+    // serializes those instead of letting them race on CollectionVersion; the up-to-date check
+    // below then makes every run after the first a cheap no-op instead of a wasted re-embed.
     [AutomaticRetry(Attempts = 2, DelaysInSeconds = [300, 600])]
+    [DisableConcurrentExecution(timeoutInSeconds: 60)]
     public async Task MigrateCollectionAsync(Guid tenantId, int newDimensions, CancellationToken ct)
     {
         var tenant = await tenantRepository.GetByIdAsync(tenantId, ct);
         if (tenant is null)
         {
             logger.LogError("ReingestJob: tenant {TenantId} not found — aborting", tenantId);
+            return;
+        }
+
+        if (tenant.Settings.EmbeddingDimensions == newDimensions &&
+            tenant.Settings.EmbeddingModelSignature == embeddingService.ModelSignature)
+        {
+            logger.LogInformation(
+                "Tenant {TenantId}: already migrated to {Dims} dims ({Signature}) by a prior run — skipping duplicate enqueue.",
+                tenantId, newDimensions, embeddingService.ModelSignature);
             return;
         }
 
@@ -69,6 +84,7 @@ public class ReingestJob(
         // 3. Atomically switch the active version in PostgreSQL
         tenant.CollectionVersion = newVersion;
         tenant.Settings.EmbeddingDimensions = newDimensions;
+        tenant.Settings.EmbeddingModelSignature = embeddingService.ModelSignature;
         await tenantRepository.UpdateAsync(tenant, ct);
 
         logger.LogInformation(

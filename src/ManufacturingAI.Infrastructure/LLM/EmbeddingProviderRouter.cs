@@ -39,6 +39,18 @@ public sealed class EmbeddingProviderRouter(
 
     public int Dimensions => Resolve().Service.Dimensions;
 
+    // "provider:model" — see IEmbeddingService.ModelSignature. Compared against the stored
+    // per-tenant signature so a provider/model swap that happens to keep the same dimension
+    // (e.g. OpenAI 768-dim ↔ Ollama nomic-embed-text 768-dim) still triggers a re-index.
+    public string ModelSignature
+    {
+        get
+        {
+            var (svc, provider) = Resolve();
+            return $"{provider}:{svc.ModelSignature}";
+        }
+    }
+
     public async Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
     {
         var (svc, provider) = Resolve();

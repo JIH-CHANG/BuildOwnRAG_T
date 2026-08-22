@@ -17,6 +17,8 @@ public sealed class GeminiEmbeddingService : IEmbeddingService
 
     public int Dimensions { get; }
 
+    public string ModelSignature => EmbeddingModel;
+
     public GeminiEmbeddingService(IConfiguration config, IHttpClientFactory httpClientFactory, LlmRuntimeConfig runtime)
     {
         _runtime = runtime;

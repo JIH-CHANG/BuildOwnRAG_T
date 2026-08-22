@@ -19,10 +19,19 @@ public interface ITenantVectorService
     Task DeleteAllCollectionsAsync(Guid tenantId, CancellationToken ct = default);
 
     /// <summary>
-    /// Checks whether the current collection dimensions match the requested dimensions.
+    /// Checks whether the current collection is compatible with the embedding model now in use.
+    /// Compares both the vector dimension and the model signature ("provider:model") — two
+    /// different models can share a dimension count, so the dimension check alone would miss
+    /// that swap and let queries run against vectors from an unrelated model.
     /// Returns (activeCollectionName, migrationRequired).
     /// When migrationRequired=true the caller is responsible for enqueueing a migration job.
     /// </summary>
+    /// <param name="modelSignature">
+    /// "provider:model" of the embedding model currently in use (IEmbeddingService.ModelSignature
+    /// via EmbeddingProviderRouter). Pass empty only from call sites that cannot know it — an
+    /// empty signature is never compared, so a stored signature is neither confirmed nor
+    /// invalidated by it.
+    /// </param>
     Task<(string CollectionName, bool MigrationRequired)> EnsureDimensionsCompatibleAsync(
-        Guid tenantId, int dimensions, CancellationToken ct = default);
+        Guid tenantId, int dimensions, string modelSignature = "", CancellationToken ct = default);
 }

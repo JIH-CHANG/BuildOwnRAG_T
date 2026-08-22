@@ -13,6 +13,8 @@ public class OllamaEmbeddingService : IEmbeddingService
 
     public int Dimensions { get; }
 
+    public string ModelSignature => _model;
+
     public OllamaEmbeddingService(IConfiguration config)
     {
         var baseUrl = config["LLM:OllamaBaseUrl"] ?? "http://localhost:11434";

@@ -26,6 +26,12 @@ public class TenantSettings
     public string EmbeddingModel { get; set; } = string.Empty;
     // Recorded at collection creation; migration is triggered when this changes
     public int EmbeddingDimensions { get; set; }
+    // "provider:model" recorded alongside EmbeddingDimensions (see IEmbeddingService.ModelSignature).
+    // Two different models can share a dimension count (e.g. two 768-dim models), in which case
+    // dimensions alone wouldn't catch the swap — this closes that gap. Empty for tenants ingested
+    // before this field existed; treated as "unknown, don't force a migration" (dimension check
+    // still applies) so upgrading doesn't spuriously re-index every existing tenant.
+    public string EmbeddingModelSignature { get; set; } = string.Empty;
     // Retrieval pipeline: Hybrid (Qdrant + BM25) or Lite (BM25-only, no embeddings/Qdrant)
     public RetrievalMode RetrievalMode { get; set; } = RetrievalMode.Hybrid;
     // Custom system-prompt instructions; empty = use PromptDefaults.SystemPrompt.
