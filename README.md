@@ -248,11 +248,13 @@ Orchestrator: `src/ManufacturingAI.Core.RAG/Orchestration/QueryOrchestrator.cs`
 ```
 1.  SHA-256 of the question -> look up the Redis result cache. Hit -> return immediately.
 2.  HybridRetriever.RetrieveAsync (see below) -> candidate chunks.
-3.  RerankerFactory picks a reranker (cosine by default), output TopK = 5.
+3.  RerankerFactory picks a reranker by tenant plan (Cosine on Free, Cohere on Professional+),
+    output TopK = 5.
 4.  Build the context block from the selected chunks (tagged with title / section / page).
 5.  Apply the system prompt (answer only from the provided excerpts, never fabricate).
 6.  LLMService.CompleteAsync (Temperature = 0.3, MaxTokens = 2048). A streaming variant exists.
-7.  Compute a confidence score = top FusionScore * 0.7 + min(answer length / 500, 1.0) * 0.3.
+7.  Compute a confidence score = top RerankScore * 0.7 + min(answer length / 500, 1.0) * 0.3.
+    (RerankScore, not FusionScore: RRF is rank-based and tops out near 0.033.)
 8.  If confidence < 0.4, append a "verify against the original document" warning.
 9.  Build the source citations (title / type / page / excerpt).
 10. Write the result to the Redis cache (TTL 30 minutes).
