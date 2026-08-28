@@ -179,15 +179,15 @@ public sealed class GeminiLLMService : ILLMService
             parts = new[] { new { text = request.SystemPrompt } }
         };
 
-        // On thinking models the reasoning tokens count against maxOutputTokens, so we
-        // disable thinking to guarantee the budget is spent on the visible answer.
-        var thinkingBudget = ResolveThinkingBudget(model);
-        object generationConfig = thinkingBudget is int budget
+        // Thinking tokens count against maxOutputTokens, so ask for as little thinking as
+        // the model allows and leave the budget for the visible answer.
+        var thinkingConfig = ResolveThinkingConfig(model);
+        object generationConfig = thinkingConfig is not null
             ? new
             {
                 temperature = request.Temperature,
                 maxOutputTokens = request.MaxTokens,
-                thinkingConfig = new { thinkingBudget = budget }
+                thinkingConfig
             }
             : new
             {
@@ -198,15 +198,47 @@ public sealed class GeminiLLMService : ILLMService
         return new { contents, systemInstruction, generationConfig };
     }
 
-    // thinkingBudget = 0 disables thinking. Only the Gemini 2.5+/3.x "flash" family
-    // supports disabling it; older flash models (1.5 / 2.0) don't think, and "pro"
-    // models reject a zero budget, so we omit thinkingConfig (null) for those.
-    private static int? ResolveThinkingBudget(string model)
+    // The thinking knob is generation-specific, and sending the wrong generation's field
+    // is a hard 400 INVALID_ARGUMENT rather than a silently ignored property:
+    //   1.5 / 2.0     don't think at all — send no thinkingConfig
+    //   2.5           thinkingBudget (0 disables thinking); "pro" rejects a zero budget
+    //   3.x and later thinkingLevel; thinking can never be disabled on these, so the best
+    //                 we can do is ask for the cheapest level the model accepts
+    private static object? ResolveThinkingConfig(string model)
     {
         var m = model.ToLowerInvariant();
-        if (m.Contains("flash") && !m.Contains("1.5") && !m.Contains("2.0"))
-            return 0;
+        if (ParseGeneration(m) is not { } generation) return null;
+        var (major, minor) = generation;
+
+        if (major >= 3)
+        {
+            // "minimal" is the cheapest level, but gemini-3.7-flash rejects it outright
+            // (gemini-3.7-flash-lite still accepts it), so that one settles for "low".
+            var rejectsMinimal = major == 3 && minor == 7
+                && m.Contains("flash") && !m.Contains("flash-lite");
+            return new { thinkingLevel = rejectsMinimal ? "low" : "minimal" };
+        }
+
+        // Only the 2.5 flash family can switch thinking off entirely.
+        if (major == 2 && minor == 5 && m.Contains("flash"))
+            return new { thinkingBudget = 0 };
+
         return null;
+    }
+
+    // Model ids look like "gemini-3.5-flash-lite", "gemini-2.5-pro", "gemini-3-flash".
+    // Anything that doesn't parse (experimental ids, tuned models) yields null, which
+    // callers treat as "send no thinkingConfig" — the safe default for an unknown model.
+    private static (int Major, int Minor)? ParseGeneration(string model)
+    {
+        var parts = model.Split('-');
+        if (parts.Length < 2 || parts[0] != "gemini") return null;
+
+        var version = parts[1].Split('.');
+        if (!int.TryParse(version[0], out var major)) return null;
+
+        var minor = version.Length > 1 && int.TryParse(version[1], out var parsed) ? parsed : 0;
+        return (major, minor);
     }
 
     // ── Response DTOs ────────────────────────────────────────────────────────

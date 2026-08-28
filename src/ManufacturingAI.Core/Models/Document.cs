@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ManufacturingAI.Core.Models;
 
 public class Document
@@ -16,4 +18,8 @@ public class Document
     public DateTime UpdatedAt { get; set; }
 }
 
+// Serialized as its name ("Pending"/"Indexed"/...) rather than the default numeric
+// value — the frontend compares the status as a string to drive its badges and to
+// decide whether to keep polling while a document is still being processed.
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum DocumentStatus { Pending, Processing, Indexed, Failed }

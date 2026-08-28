@@ -180,6 +180,14 @@ function DocumentRow({
       <td className="py-3 pr-4 text-slate-400">{formatDate(doc.createdAt)}</td>
       <td className="py-3 pr-4">
         <Badge variant={STATUS_VARIANT[doc.status]}>{doc.status}</Badge>
+        {doc.errorMessage && (
+          <p
+            className="mt-1 max-w-xs text-xs leading-snug text-red-400"
+            title={doc.errorMessage}
+          >
+            {doc.errorMessage}
+          </p>
+        )}
       </td>
       <td className="py-3">
         <Button

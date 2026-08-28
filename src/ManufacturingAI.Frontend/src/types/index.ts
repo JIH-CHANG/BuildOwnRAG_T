@@ -86,6 +86,8 @@ export interface Document {
   fileSizeBytes: number;
   createdAt: string;
   updatedAt: string;
+  /** Why the ingest failed. Only set when status is "Failed". */
+  errorMessage?: string | null;
 }
 
 export interface DocumentListResult {

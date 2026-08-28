@@ -1,4 +1,5 @@
 using Hangfire;
+using ManufacturingAI.Core.Common;
 using ManufacturingAI.Core.Interfaces;
 using ManufacturingAI.Core.Models;
 using ManufacturingAI.Infrastructure.Repositories;
@@ -59,7 +60,7 @@ public class TestGenJob(
         {
             logger.LogError(ex, "TestGenJob failed for script {ScriptId}", scriptId);
             script.Status = ScriptStatus.Failed;
-            script.ErrorMessage = ex.Message;
+            script.ErrorMessage = SecretRedactor.Redact(ex.Message);
             await repository.UpdateAsync(script, ct);
             throw; // let Hangfire retry
         }

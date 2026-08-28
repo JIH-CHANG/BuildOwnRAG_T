@@ -160,6 +160,26 @@ public class SyncStateRepository(ApplicationDbContext db) : Repository<SyncState
 
     public async Task<int> DeleteBySourceAsync(Guid tenantId, string sourceId, CancellationToken ct = default)
         => await DbSet.Where(s => s.TenantId == tenantId && s.SourceId == sourceId).ExecuteDeleteAsync(ct);
+
+    public async Task<IReadOnlyDictionary<string, string>> GetErrorsBySourceIdsAsync(
+        Guid tenantId, IEnumerable<string> sourceIds, CancellationToken ct = default)
+    {
+        var ids = sourceIds.Distinct().ToList();
+        if (ids.Count == 0) return new Dictionary<string, string>();
+
+        var rows = await DbSet
+            .Where(s => s.TenantId == tenantId
+                     && ids.Contains(s.SourceId)
+                     && s.Status == SyncStatus.Failed
+                     && s.ErrorMessage != string.Empty)
+            .Select(s => new { s.SourceId, s.ErrorMessage })
+            .ToListAsync(ct);
+
+        // The same source id can have a row per connector; any recorded reason beats none.
+        return rows
+            .GroupBy(r => r.SourceId)
+            .ToDictionary(g => g.Key, g => g.First().ErrorMessage);
+    }
 }
 
 public class QueryLogRepository(ApplicationDbContext db) : Repository<QueryLog>(db), IQueryLogRepository

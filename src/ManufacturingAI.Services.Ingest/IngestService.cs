@@ -264,7 +264,7 @@ public class IngestService(
         {
             // 11. 錯誤時更新 SyncState Failed
             syncState.Status = SyncStatus.Failed;
-            syncState.ErrorMessage = ex.Message;
+            syncState.ErrorMessage = SecretRedactor.Redact(ex.Message);
             await syncStateRepository.UpsertAsync(syncState, ct);
 
             if (await documentRepository.GetBySourceIdAsync(tenantId, config.ConnectorType, source.SourceId, ct) is { } doc)

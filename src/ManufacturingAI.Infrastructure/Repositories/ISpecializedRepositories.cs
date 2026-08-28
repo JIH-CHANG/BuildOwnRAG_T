@@ -27,6 +27,11 @@ public interface ISyncStateRepository : IRepository<SyncState>
     // Remove sync bookkeeping for a source so a later re-upload is treated as a fresh ingest
     // (otherwise the version-hash dedup would skip re-processing the recreated document).
     Task<int> DeleteBySourceAsync(Guid tenantId, string sourceId, CancellationToken ct = default);
+
+    // Why an ingest failed is recorded here, not on the Document, so the documents list
+    // looks the reasons up by source id in a single query rather than one per row.
+    Task<IReadOnlyDictionary<string, string>> GetErrorsBySourceIdsAsync(
+        Guid tenantId, IEnumerable<string> sourceIds, CancellationToken ct = default);
 }
 
 public interface IQueryLogRepository : IRepository<QueryLog>

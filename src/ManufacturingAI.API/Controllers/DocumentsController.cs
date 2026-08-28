@@ -9,6 +9,14 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace ManufacturingAI.API.Controllers;
 
+/// <summary>
+/// One row of the documents list. Projected rather than returning the entity so the
+/// failure reason can ride along, and so tenant/version bookkeeping stays server-side.
+/// </summary>
+public record DocumentListItem(
+    Guid Id, string Title, string FilePath, string MimeType, DocumentStatus Status,
+    long FileSizeBytes, DateTime CreatedAt, DateTime UpdatedAt, string? ErrorMessage);
+
 [ApiController]
 [Route("api/v1/documents")]
 [Authorize(Policy = "CanIngest")]
@@ -33,8 +41,24 @@ public class DocumentsController(
             docs = docs.Where(d => d.Status == docStatus);
 
         var total = docs.Count();
-        var paged = docs.Skip((page - 1) * pageSize).Take(pageSize);
-        return Ok(this.ApiOk(new { items = paged, total, page, pageSize }));
+        var paged = docs.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+
+        // A failed ingest records its reason on the SyncState row, not on the Document —
+        // fetch the reasons for this page in one query so a Failed row can explain itself
+        // instead of showing a bare status with no clue what went wrong.
+        var errors = await syncStateRepository.GetErrorsBySourceIdsAsync(
+            tenantId,
+            paged.Where(d => d.Status == DocumentStatus.Failed).Select(d => d.SourceId),
+            ct);
+
+        var items = paged.Select(d => new DocumentListItem(
+            d.Id, d.Title, d.FilePath, d.MimeType, d.Status,
+            d.FileSizeBytes, d.CreatedAt, d.UpdatedAt,
+            d.Status == DocumentStatus.Failed && errors.TryGetValue(d.SourceId, out var error)
+                ? error
+                : null));
+
+        return Ok(this.ApiOk(new { items, total, page, pageSize }));
     }
 
     [HttpGet("{id:guid}")]
