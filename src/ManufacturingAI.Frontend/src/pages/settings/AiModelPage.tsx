@@ -26,7 +26,7 @@ export function AiModelPage() {
   const qc = useQueryClient();
   const { toasts, toast, dismiss } = useToast();
 
-  const { data: settings, isLoading } = useQuery({
+  const { data: settings, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["tenant-ai-settings"],
     queryFn: tenantApi.getAiSettings,
   });
@@ -132,7 +132,27 @@ export function AiModelPage() {
     );
   }
 
-  if (!settings) return null;
+  // A failed load used to render nothing at all, leaving the tab blank with no hint of
+  // what went wrong — e.g. the 500 raised when a stored API key predates a rotated
+  // Encryption:Key. Surface the error and let the user retry instead.
+  if (!settings) {
+    return (
+      <div className="max-w-lg space-y-3">
+        <div>
+          <h2 className="mb-1 text-base font-semibold text-slate-100">AI Model</h2>
+          <p className="text-sm text-slate-400">
+            Configure the LLM provider, model, and API key used for all queries.
+          </p>
+        </div>
+        <div className="rounded-md border border-red-600/30 bg-red-900/20 px-3 py-2 text-sm text-red-300">
+          Could not load AI settings{isError ? `: ${getErrorMessage(error)}` : "."}
+        </div>
+        <Button variant="ghost" size="sm" onClick={() => void refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
 
   const isAzureLLM       = provider === "AzureOpenAI";
   const isAzureEmbedding = effectiveEmbeddingProvider === "AzureOpenAI";

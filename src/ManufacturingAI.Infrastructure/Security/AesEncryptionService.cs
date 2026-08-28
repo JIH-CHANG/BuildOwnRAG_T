@@ -55,8 +55,24 @@ public class AesEncryptionService : IEncryptionService
     public string DecryptSecret(string? storedValue)
     {
         if (string.IsNullOrEmpty(storedValue)) return string.Empty;
-        return storedValue.StartsWith(SecretPrefix, StringComparison.Ordinal)
-            ? Decrypt(storedValue[SecretPrefix.Length..])
-            : storedValue; // legacy plaintext written before encryption was added
+        if (!storedValue.StartsWith(SecretPrefix, StringComparison.Ordinal))
+            return storedValue; // legacy plaintext written before encryption was added
+
+        // A value encrypted under a previous Encryption:Key/IV can no longer be read.
+        // Report it as "not configured" so the operator is prompted to re-enter the key,
+        // instead of letting a key rotation turn every page that shows a masked key
+        // into a 500 (CryptographicException: "Padding is invalid").
+        try
+        {
+            return Decrypt(storedValue[SecretPrefix.Length..]);
+        }
+        catch (CryptographicException)
+        {
+            return string.Empty;
+        }
+        catch (FormatException)
+        {
+            return string.Empty; // stored value is not valid base64
+        }
     }
 }

@@ -152,9 +152,18 @@ public sealed class SetupService
             yield break;
         }
 
-        // Build temporary DI container
-        var encKey = GenerateBase64(32);
-        var encIv  = GenerateBase64(16);
+        // Build temporary DI container.
+        // Carry over the AES key already in .env when there is one: re-running the wizard
+        // against an existing database must not orphan the tenant API keys encrypted under
+        // the previous key — they would decrypt to nothing and have to be re-entered.
+        var envPath     = Path.GetFullPath(".env");
+        var existingKey = ReadExistingEnvValue(envPath, "ENCRYPTION_KEY");
+        var existingIv  = ReadExistingEnvValue(envPath, "ENCRYPTION_IV");
+        // Reuse the pair only when both are present — pairing a carried-over key with a
+        // fresh IV would fail to decrypt just as badly as rotating both.
+        var reuseEnc = existingKey is not null && existingIv is not null;
+        var encKey   = reuseEnc ? existingKey! : GenerateBase64(32);
+        var encIv    = reuseEnc ? existingIv!  : GenerateBase64(16);
         var configDict = new Dictionary<string, string?>
         {
             ["ConnectionStrings:Postgres"] = state.PostgresConnectionString,
@@ -362,6 +371,31 @@ public sealed class SetupService
                 state.EmbeddingDimensions  = 1536;
                 break;
         }
+    }
+
+    /// <summary>
+    /// Reads a single <c>KEY=value</c> entry from an existing .env, or null when the file
+    /// or the key is absent. Used to carry the AES key across a wizard re-run.
+    /// </summary>
+    private static string? ReadExistingEnvValue(string envPath, string key)
+    {
+        if (!File.Exists(envPath)) return null;
+
+        try
+        {
+            foreach (var line in File.ReadLines(envPath))
+            {
+                var trimmed = line.TrimStart();
+                if (trimmed.Length == 0 || trimmed[0] == '#') continue;
+                if (!trimmed.StartsWith(key + "=", StringComparison.Ordinal)) continue;
+
+                var value = trimmed[(key.Length + 1)..].Trim().Trim('"');
+                return value.Length == 0 ? null : value;
+            }
+        }
+        catch (IOException) { /* unreadable .env — fall back to a fresh key */ }
+
+        return null;
     }
 
     internal static string GenerateBase64(int bytes)

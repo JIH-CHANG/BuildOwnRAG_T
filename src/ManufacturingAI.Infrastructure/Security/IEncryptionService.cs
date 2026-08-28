@@ -16,6 +16,9 @@ public interface IEncryptionService
     /// <summary>
     /// Decrypts a value produced by <see cref="EncryptSecret"/>. Untagged values are
     /// returned unchanged (legacy plaintext rows that predate encryption).
+    /// Values that cannot be decrypted — because <c>Encryption:Key</c>/<c>Encryption:IV</c>
+    /// were rotated since they were written — come back as an empty string, i.e. "not
+    /// configured", so callers prompt for a fresh secret instead of faulting.
     /// </summary>
     string DecryptSecret(string? storedValue);
 }
