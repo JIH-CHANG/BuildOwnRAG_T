@@ -396,3 +396,4 @@ Thumbs.db
 
 # Local-only test projects (kept out of the repo)
 tests/
+/docs
