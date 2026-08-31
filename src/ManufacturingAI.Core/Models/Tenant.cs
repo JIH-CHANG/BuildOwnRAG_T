@@ -32,6 +32,9 @@ public class TenantSettings
     // before this field existed; treated as "unknown, don't force a migration" (dimension check
     // still applies) so upgrading doesn't spuriously re-index every existing tenant.
     public string EmbeddingModelSignature { get; set; } = string.Empty;
+    // Cohere Rerank key, AES-encrypted at rest. Empty falls back to the host-level
+    // Cohere:ApiKey; empty in both places disables the rerank stage entirely.
+    public string RerankApiKey { get; set; } = string.Empty;
     // Retrieval pipeline: Hybrid (Qdrant + BM25) or Lite (BM25-only, no embeddings/Qdrant)
     public RetrievalMode RetrievalMode { get; set; } = RetrievalMode.Hybrid;
     // Custom system-prompt instructions; empty = use PromptDefaults.SystemPrompt.

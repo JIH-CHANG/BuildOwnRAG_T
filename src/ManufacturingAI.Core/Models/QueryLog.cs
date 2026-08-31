@@ -17,6 +17,12 @@ public class QueryLog
     // only (BM25-only retrieval, no vector/fusion scores).
     public List<RetrievedChunkLog> RetrievedChunks { get; set; } = [];
 
+    // Whether the cross-encoder rerank actually ran for this query, and which reranker
+    // produced the final order. False + "fusion-order" means the chunks reached the LLM in
+    // RRF order — either no Cohere key, or the call failed and it degraded.
+    public bool RerankApplied { get; set; }
+    public string Reranker { get; set; } = string.Empty;
+
     public double ConfidenceScore { get; set; }
     public QueryFeedback? Feedback { get; set; }
     public long LatencyMs { get; set; }
@@ -34,6 +40,12 @@ public class RetrievedChunkLog
     public float? VectorScore { get; set; }
     public float? BM25Score { get; set; }
     public float? FusionScore { get; set; }
+    // Position in the pre-rerank (RRF fusion) ordering; null in Lite mode and for rows
+    // written before rerank tracking existed. Compare against Rank to see what moved.
+    public int? FusionRank { get; set; }
+    // The reranker's own 0-1 relevance score for this chunk. Note the scale differs by
+    // reranker: Cohere's relevance_score when rerank ran, the raw Qdrant cosine when it did not.
+    public float? RerankScore { get; set; }
 }
 
 // Serialized as its name ("Positive"/"Negative") so the feedback API binds the

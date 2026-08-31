@@ -150,6 +150,10 @@ public class LiteQueryService(
                 SourceTitle = c.Metadata.SourceTitle,
                 ContentExcerpt = c.Content.Length > 300 ? c.Content[..300] : c.Content
             }).ToList(),
+            // Lite has no rerank stage at all — tagged so the rerank-impact analytics can
+            // exclude these rather than counting them as "rerank did not run".
+            RerankApplied = false,
+            Reranker = "none",
             ConfidenceScore = confidenceScore,
             LatencyMs = latencyMs,
             CreatedAt = DateTime.UtcNow

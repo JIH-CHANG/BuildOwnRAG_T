@@ -59,8 +59,11 @@ This section is intentionally explicit so the repository does not overstate what
 - [x] Confluence connector (Cloud API token or Server/Data Center PAT) with incremental sync via CQL `lastmodified` queries; scope by spaces and/or page trees (a page plus all its descendants); pages are ingested as HTML and attachments (PDF/Word/Excel/…) optionally included
 - [x] JWT auth, per-tenant isolation, query logging, and Redis caching
 - [x] First-run setup wizard and Docker Compose deployment
-- [x] Cosine reranker (default); Cohere reranker optional (needs API key, falls back to cosine)
-- [x] Analytics dashboard (backend + frontend page)
+- [x] Cohere cross-encoder reranker on every query. Set the key per tenant in Settings → AI Model
+      (encrypted at rest) or host-wide via `COHERE_API_KEY`; with neither, the rerank stage degrades
+      to unreranked RRF order and startup logs an error
+- [x] Analytics dashboard (backend + frontend page), including a rerank-impact panel that
+      reports how often the cross-encoder actually ran and what it moved versus fusion order
 - [x] Production observability: Prometheus + Loki + Grafana behind `--profile observability`, fed by an OTel Collector; RAG business metrics (query/ingest/provider), provisioned dashboards and alert rules. Aspire dashboard remains the default dev-time target. See [Observability](#observability).
 - [x] Source-deletion propagation: files deleted/trashed at the source are removed from PostgreSQL and Qdrant on the next sync (Google Drive and SharePoint via their change feeds; Folder and Confluence by reconciling a full listing against sync state)
 - [x] Feedback-driven QA memory: per-tenant markdown memory file updated by thumbs feedback and injected into both query modes (see [Feedback-driven QA memory](#feedback-driven-qa-memory-both-modes))
@@ -248,8 +251,9 @@ Orchestrator: `src/ManufacturingAI.Core.RAG/Orchestration/QueryOrchestrator.cs`
 ```
 1.  SHA-256 of the question -> look up the Redis result cache. Hit -> return immediately.
 2.  HybridRetriever.RetrieveAsync (see below) -> candidate chunks.
-3.  RerankerFactory picks a reranker by tenant plan (Cosine on Free, Cohere on Professional+),
-    output TopK = 5.
+3.  CohereReranker (rerank-v3.5 cross-encoder) scores all candidates against the question,
+    output TopK = 5. Same path for every tenant. With no `Cohere:ApiKey` configured it
+    degrades to FusionOrderReranker, which is not a rerank — it just keeps RRF order.
 4.  Build the context block from the selected chunks (tagged with title / section / page).
 5.  Apply the system prompt (answer only from the provided excerpts, never fabricate).
 6.  LLMService.CompleteAsync (Temperature = 0.3, MaxTokens = 2048). A streaming variant exists.
@@ -258,7 +262,8 @@ Orchestrator: `src/ManufacturingAI.Core.RAG/Orchestration/QueryOrchestrator.cs`
 8.  If confidence < 0.4, append a "verify against the original document" warning.
 9.  Build the source citations (title / type / page / excerpt).
 10. Write the result to the Redis cache (TTL 30 minutes).
-11. Persist a QueryLog row to PostgreSQL (feeds analytics).
+11. Persist a QueryLog row to PostgreSQL (feeds analytics). Each retained chunk records both
+    its fusion rank and its post-rerank rank, plus whether the cross-encoder ran at all.
 ```
 
 Hybrid retrieval (`src/ManufacturingAI.Core.RAG/Retrieval/HybridRetriever.cs`):

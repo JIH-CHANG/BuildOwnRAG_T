@@ -40,6 +40,8 @@ public interface IQueryLogRepository : IRepository<QueryLog>
     Task<IEnumerable<QueryLog>> GetByRangeAsync(Guid tenantId, DateTime from, DateTime to, CancellationToken ct = default);
     Task<IEnumerable<QueryLog>> GetRecentAsync(Guid tenantId, DateTime from, DateTime to, int top, CancellationToken ct = default);
     Task<Result> UpdateFeedbackAsync(Guid id, QueryFeedback feedback, CancellationToken ct = default);
+    // Wipes this tenant's query history. Irreversible; returns the number of rows removed.
+    Task<int> DeleteByTenantAsync(Guid tenantId, CancellationToken ct = default);
 }
 
 public interface IConnectorConfigRepository : IRepository<ConnectorConfig>

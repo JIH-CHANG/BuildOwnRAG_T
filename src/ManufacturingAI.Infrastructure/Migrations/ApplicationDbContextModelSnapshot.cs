@@ -356,6 +356,13 @@ namespace ManufacturingAI.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<bool>("RerankApplied")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Reranker")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("RetrievedChunks")
                         .IsRequired()
                         .HasColumnType("jsonb");
@@ -584,6 +591,10 @@ namespace ManufacturingAI.Infrastructure.Migrations
 
                             b1.Property<int>("MaxUsers")
                                 .HasColumnType("integer");
+
+                            b1.Property<string>("RerankApiKey")
+                                .IsRequired()
+                                .HasColumnType("text");
 
                             b1.Property<string>("RetrievalMode")
                                 .IsRequired()

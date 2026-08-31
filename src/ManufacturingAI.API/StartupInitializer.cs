@@ -32,6 +32,7 @@ internal static class StartupInitializer
             await EnsureQdrantCollectionAsync(vectorStore, config, logger);
             var (adminEmail, isCustom) = await SeedDefaultDataAsync(db, config, logger);
             await InitLlmRuntimeConfigAsync(db, scope.ServiceProvider, logger);
+            CheckRerankerConfig(scope.ServiceProvider, config, logger);
             PrintBanner(config, adminEmail, isCustom);
         }
         catch (Exception ex)
@@ -39,6 +40,35 @@ internal static class StartupInitializer
             logger.LogCritical(ex, "Startup initialization failed — aborting");
             throw;
         }
+    }
+
+    // ── Reranker configuration ─────────────────────────────────────
+
+    // Without a Cohere key the query pipeline still answers, but the rerank stage is a
+    // no-op: the top 5 chunks handed to the LLM are just the RRF order. That degradation
+    // is invisible from the UI, so say it loudly once at startup rather than leaving a
+    // per-query warning in the log for someone to notice later.
+    private static void CheckRerankerConfig(IServiceProvider sp, IConfiguration config, ILogger logger)
+    {
+        // Runs after InitLlmRuntimeConfigAsync, so the tenant's saved key is already loaded.
+        var tenantKey = sp.GetRequiredService<LlmRuntimeConfig>().RerankApiKey;
+        if (!string.IsNullOrWhiteSpace(tenantKey))
+        {
+            logger.LogInformation("Reranker: Cohere rerank-v3.5 (cross-encoder), tenant key");
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(config["Cohere:ApiKey"]))
+        {
+            logger.LogInformation("Reranker: Cohere rerank-v3.5 (cross-encoder), host key");
+            return;
+        }
+
+        logger.LogError(
+            "No Cohere rerank key — the rerank stage is DISABLED. Retrieved chunks go to the "
+            + "LLM in RRF order with no cross-encoder pass, which lowers answer precision. Set one "
+            + "in Settings → AI Model, or host-wide via Cohere:ApiKey (env COHERE_API_KEY). "
+            + "A free Cohere trial key is enough.");
     }
 
     // ── Step 1: Wait for PostgreSQL ──────────────────────────────
@@ -267,9 +297,10 @@ internal static class StartupInitializer
             var embeddingModel    = NullIfEmpty(tenant.Settings.EmbeddingModel)    ?? string.Empty;
             var embeddingProvider = NullIfEmpty(tenant.Settings.EmbeddingProvider) ?? string.Empty;
             var embeddingApiKey   = NullIfEmpty(encryption.DecryptSecret(tenant.Settings.EmbeddingApiKey)) ?? string.Empty;
+            var rerankApiKey      = NullIfEmpty(encryption.DecryptSecret(tenant.Settings.RerankApiKey))    ?? string.Empty;
 
             var runtimeConfig = sp.GetRequiredService<LlmRuntimeConfig>();
-            runtimeConfig.Update(provider, rawApiKey, model, embeddingModel, embeddingProvider, embeddingApiKey);
+            runtimeConfig.Update(provider, rawApiKey, model, embeddingModel, embeddingProvider, embeddingApiKey, rerankApiKey);
             logger.LogInformation(
                 "LlmRuntimeConfig initialized: provider={Provider}, model={Model}, embeddingProvider={EmbeddingProvider}, embeddingModel={EmbeddingModel}, hasKey={HasKey}",
                 provider, model, embeddingProvider, embeddingModel, !string.IsNullOrEmpty(rawApiKey));

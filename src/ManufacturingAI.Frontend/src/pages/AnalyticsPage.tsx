@@ -1,21 +1,29 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   BarChart2,
   ChevronRight,
+  Layers,
   MessageSquare,
+  Minus,
   RefreshCw,
   TrendingUp,
+  Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Badge, Button, Skeleton } from "@/components/ui";
+import { Badge, Button, Modal, Skeleton, ToastContainer } from "@/components/ui";
 import { analyticsApi } from "@/api/analytics";
 import { getErrorMessage } from "@/api/client";
+import { useToast } from "@/hooks/useToast";
 import type {
   AnalyticsRange,
   ConfidenceBucket,
   DailyQueryCount,
   RecentQuery,
+  RerankImpact,
   RetrievedChunkDetail,
   TopQuery,
 } from "@/types";
@@ -30,6 +38,9 @@ const formatPercent = (rate: number) => `${(rate * 100).toFixed(1)}%`;
 
 export function AnalyticsPage() {
   const [range, setRange] = useState<AnalyticsRange>("week");
+  const [confirmClear, setConfirmClear] = useState(false);
+  const qc = useQueryClient();
+  const { toasts, toast, dismiss } = useToast();
 
   const overview = useQuery({
     queryKey: ["analytics", "overview", range],
@@ -51,13 +62,18 @@ export function AnalyticsPage() {
     queryKey: ["analytics", "recent-queries", range],
     queryFn: () => analyticsApi.recentQueries(range),
   });
+  const rerankImpact = useQuery({
+    queryKey: ["analytics", "rerank-impact", range],
+    queryFn: () => analyticsApi.rerankImpact(range),
+  });
 
   const isFetching =
     overview.isFetching ||
     trend.isFetching ||
     distribution.isFetching ||
     topQueries.isFetching ||
-    recentQueries.isFetching;
+    recentQueries.isFetching ||
+    rerankImpact.isFetching;
 
   const refetchAll = () => {
     void overview.refetch();
@@ -65,7 +81,25 @@ export function AnalyticsPage() {
     void distribution.refetch();
     void topQueries.refetch();
     void recentQueries.refetch();
+    void rerankImpact.refetch();
   };
+
+  // Every panel on this page reads from QueryLog, so one invalidation of the whole
+  // "analytics" key refreshes all of them at once.
+  const clearMut = useMutation({
+    mutationFn: () => analyticsApi.clearQueryLogs(),
+    onSuccess: (deleted) => {
+      setConfirmClear(false);
+      void qc.invalidateQueries({ queryKey: ["analytics"] });
+      toast.success(
+        deleted === 1 ? "1 query log cleared" : `${deleted} query logs cleared`
+      );
+    },
+    onError: (err) => {
+      setConfirmClear(false);
+      toast.error(getErrorMessage(err));
+    },
+  });
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -82,6 +116,16 @@ export function AnalyticsPage() {
           >
             <RefreshCw size={14} className={cn(isFetching && "animate-spin")} />
             Refresh
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={() => setConfirmClear(true)}
+            disabled={clearMut.isPending}
+            aria-label="Clear query history"
+          >
+            <Trash2 size={14} />
+            Clear
           </Button>
         </div>
       </header>
@@ -165,6 +209,17 @@ export function AnalyticsPage() {
           )}
         </Panel>
 
+        {/* Rerank impact — what the cross-encoder pass actually changed vs. fusion order */}
+        <Panel title="Rerank impact" icon={<Layers size={14} />}>
+          {rerankImpact.isLoading ? (
+            <Skeleton className="h-24 w-full" />
+          ) : rerankImpact.isError ? (
+            <ErrorBox message={getErrorMessage(rerankImpact.error)} />
+          ) : (
+            <RerankImpactView data={rerankImpact.data} />
+          )}
+        </Panel>
+
         {/* Query inspector — question → reranked chunks + scores → answer */}
         <Panel title="Query inspector" icon={<MessageSquare size={14} />}>
           {recentQueries.isLoading ? (
@@ -180,6 +235,40 @@ export function AnalyticsPage() {
           )}
         </Panel>
       </div>
+
+      <Modal
+        open={confirmClear}
+        onClose={() => setConfirmClear(false)}
+        title="Clear query history"
+      >
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-slate-300">
+            This permanently deletes <strong>every</strong> query log for this tenant — not just
+            the {range} range shown. Every panel on this page is derived from those rows, so the
+            whole dashboard resets to empty.
+          </p>
+          <p className="text-xs text-slate-500">
+            Documents, chunks and vectors are untouched. The Redis answer cache and the QA memory
+            file are separate stores and are also left alone — a repeated question can still
+            return a cached answer.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setConfirmClear(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => clearMut.mutate()}
+              loading={clearMut.isPending}
+            >
+              Delete all logs
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <ToastContainer toasts={toasts} onDismiss={dismiss} />
     </div>
   );
 }
@@ -475,6 +564,9 @@ function QueryInspector({ rows }: { rows: RecentQuery[] }) {
                   {row.feedback}
                 </Badge>
               )}
+              {row.reranker !== "none" && !row.rerankApplied && (
+                <Badge variant="muted">no rerank</Badge>
+              )}
               <Badge variant={confidenceVariant(row.confidenceScore)}>
                 {formatPercent(row.confidenceScore)}
               </Badge>
@@ -500,6 +592,9 @@ function QueryInspector({ rows }: { rows: RecentQuery[] }) {
                 <div>
                   <p className="mb-2 text-xs font-medium text-slate-500">
                     Retrieved chunks ({row.chunks.length})
+                    <span className="ml-2 font-normal text-slate-600">
+                      ordered by {row.rerankApplied ? row.reranker : "RRF fusion (no rerank)"}
+                    </span>
                   </p>
                   {row.chunks.length === 0 ? (
                     <p className="text-xs text-slate-500">
@@ -515,6 +610,122 @@ function QueryInspector({ rows }: { rows: RecentQuery[] }) {
         );
       })}
     </div>
+  );
+}
+
+// Rerank impact — answers three questions in order: did the reranker run at all, did it
+// change which chunks reached the LLM, and by how much.
+function RerankImpactView({ data }: { data: RerankImpact | undefined }) {
+  if (!data || data.totalQueries === 0) {
+    return <EmptyState message="No Hybrid queries in this period" />;
+  }
+
+  // Nothing below this is meaningful if the cross-encoder never ran — say so instead of
+  // rendering a wall of zeros that reads like "rerank had no effect".
+  if (data.rerankedQueries === 0) {
+    return (
+      <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3">
+        <AlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-400" />
+        <div className="text-xs text-slate-300">
+          <p className="font-medium text-amber-400">
+            Reranking did not run for any of the {data.totalQueries} queries in this period.
+          </p>
+          <p className="mt-1 text-slate-400">
+            Chunks reached the LLM in RRF fusion order with no cross-encoder pass. Set a Cohere
+            key in Settings &rarr; AI Model to enable it.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <MiniStat
+          label="Rerank ran"
+          value={formatPercent(data.appliedRate)}
+          sub={`${data.rerankedQueries} of ${data.totalQueries} queries`}
+          warn={data.appliedRate < 1}
+        />
+        <MiniStat
+          label="Changed top-K"
+          value={formatPercent(data.changedTopKRate)}
+          sub="final set ≠ fusion set"
+        />
+        <MiniStat
+          label="Promoted / query"
+          value={data.avgPromotedPerQuery.toFixed(2)}
+          sub="chunks pulled in from outside"
+        />
+        <MiniStat
+          label="Avg rank move"
+          value={data.avgRankMovement.toFixed(2)}
+          sub={`top score ${data.avgTopRerankScore.toFixed(3)}`}
+        />
+      </div>
+
+      {data.changedTopKRate === 0 && (
+        <p className="text-xs text-slate-500">
+          The reranker ran but never changed which chunks reached the LLM — fusion order was
+          already its preferred order. Reordering within the set still affects the confidence
+          score, which is built from the top chunk&rsquo;s relevance.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function MiniStat({
+  label,
+  value,
+  sub,
+  warn,
+}: {
+  label: string;
+  value: string;
+  sub: string;
+  warn?: boolean;
+}) {
+  return (
+    <div className="rounded-md border border-surface-border bg-surface/40 p-3">
+      <p className="text-xs text-slate-500">{label}</p>
+      <p
+        className={cn(
+          "mt-1 text-xl font-semibold tabular-nums",
+          warn ? "text-amber-400" : "text-slate-100"
+        )}
+      >
+        {value}
+      </p>
+      <p className="mt-0.5 text-[11px] text-slate-500">{sub}</p>
+    </div>
+  );
+}
+
+// Rank delta for one chunk: where fusion put it vs. where rerank put it.
+function RankMovement({ from, to }: { from: number; to: number }) {
+  const delta = from - to;
+  if (delta === 0) {
+    return (
+      <span className="flex shrink-0 items-center gap-0.5 text-[10px] tabular-nums text-slate-500">
+        <Minus size={9} />
+        {from}
+      </span>
+    );
+  }
+  const up = delta > 0;
+  return (
+    <span
+      className={cn(
+        "flex shrink-0 items-center gap-0.5 text-[10px] font-medium tabular-nums",
+        up ? "text-emerald-400" : "text-orange-400"
+      )}
+      title={`Fusion rank #${from} → rerank #${to}`}
+    >
+      {up ? <ArrowUp size={9} /> : <ArrowDown size={9} />}
+      {Math.abs(delta)}
+    </span>
   );
 }
 
@@ -534,6 +745,9 @@ function ChunkScoreList({ chunks }: { chunks: RetrievedChunkDetail[] }) {
             <span className="shrink-0 rounded bg-surface-border/60 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-slate-400">
               #{c.rank}
             </span>
+            {c.fusionRank != null && (
+              <RankMovement from={c.fusionRank} to={c.rank} />
+            )}
             <span className="min-w-0 flex-1 truncate text-xs text-slate-300">
               {c.sourceTitle || "(untitled source)"}
             </span>
@@ -547,6 +761,7 @@ function ChunkScoreList({ chunks }: { chunks: RetrievedChunkDetail[] }) {
             <ScoreTag label="Vector" value={c.vectorScore} />
             <ScoreTag label="BM25" value={c.bm25Score} />
             <ScoreTag label="Fusion" value={c.fusionScore} />
+            <ScoreTag label="Rerank" value={c.rerankScore} />
             {c.fusionScore != null && (
               <div className="ml-auto h-1.5 w-24 overflow-hidden rounded bg-surface-border/40">
                 <div

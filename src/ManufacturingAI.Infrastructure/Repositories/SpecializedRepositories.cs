@@ -206,6 +206,9 @@ public class QueryLogRepository(ApplicationDbContext db) : Repository<QueryLog>(
             .Take(top)
             .ToListAsync(ct);
 
+    public async Task<int> DeleteByTenantAsync(Guid tenantId, CancellationToken ct = default)
+        => await DbSet.Where(q => q.TenantId == tenantId).ExecuteDeleteAsync(ct);
+
     public async Task<Result> UpdateFeedbackAsync(Guid id, QueryFeedback feedback, CancellationToken ct = default)
     {
         try

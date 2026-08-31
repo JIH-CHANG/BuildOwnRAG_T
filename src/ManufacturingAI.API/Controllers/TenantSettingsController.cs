@@ -13,8 +13,8 @@ using System.Text.Json;
 
 namespace ManufacturingAI.API.Controllers;
 
-public record TenantAiSettingsResponse(string Provider, string Model, string EmbeddingProvider, string EmbeddingModel, bool ApiKeySet, string ApiKeyMasked, bool EmbeddingApiKeySet, string EmbeddingApiKeyMasked, string RetrievalMode);
-public record UpdateAiSettingsRequest(string? Provider, string? Model, string? EmbeddingProvider, string? EmbeddingModel, string? ApiKey, string? EmbeddingApiKey, string? RetrievalMode);
+public record TenantAiSettingsResponse(string Provider, string Model, string EmbeddingProvider, string EmbeddingModel, bool ApiKeySet, string ApiKeyMasked, bool EmbeddingApiKeySet, string EmbeddingApiKeyMasked, bool RerankApiKeySet, string RerankApiKeyMasked, bool RerankApiKeyFromHost, string RetrievalMode);
+public record UpdateAiSettingsRequest(string? Provider, string? Model, string? EmbeddingProvider, string? EmbeddingModel, string? ApiKey, string? EmbeddingApiKey, string? RerankApiKey, string? RetrievalMode);
 public record OllamaModelResponse(string Name, long Size);
 public record SystemPromptResponse(string SystemPrompt, string DefaultPrompt);
 public record UpdateSystemPromptRequest(string? SystemPrompt);
@@ -71,9 +71,20 @@ public class TenantSettingsController(
             ? "••••••••" + embeddingKey[^4..]
             : (embeddingApiKeySet ? "••••" : string.Empty);
 
+        // The rerank key falls back to the host-level Cohere:ApiKey, so report which of the
+        // two is actually in effect — otherwise a working host key looks like "not set".
+        var rerankKey = encryption.DecryptSecret(tenant.Settings.RerankApiKey);
+        var rerankFromHost = string.IsNullOrEmpty(rerankKey)
+            && !string.IsNullOrWhiteSpace(config["Cohere:ApiKey"]);
+        var rerankApiKeySet = !string.IsNullOrEmpty(rerankKey);
+        var rerankApiKeyMasked = rerankApiKeySet && rerankKey.Length > 4
+            ? "••••••••" + rerankKey[^4..]
+            : (rerankApiKeySet ? "••••" : string.Empty);
+
         return Ok(this.ApiOk(new TenantAiSettingsResponse(
             provider, model, embeddingProvider, embeddingModel,
             apiKeySet, apiKeyMasked, embeddingApiKeySet, embeddingApiKeyMasked,
+            rerankApiKeySet, rerankApiKeyMasked, rerankFromHost,
             tenant.Settings.RetrievalMode.ToString())));
     }
 
@@ -105,6 +116,11 @@ public class TenantSettingsController(
         if (request.EmbeddingApiKey is not null)
             tenant.Settings.EmbeddingApiKey = encryption.EncryptSecret(request.EmbeddingApiKey);
 
+        // Empty string is meaningful here: it clears the tenant key and hands the rerank
+        // stage back to the host-level Cohere:ApiKey (or disables it if that is empty too).
+        if (request.RerankApiKey is not null)
+            tenant.Settings.RerankApiKey = encryption.EncryptSecret(request.RerankApiKey);
+
         if (!string.IsNullOrEmpty(request.RetrievalMode) &&
             Enum.TryParse<RetrievalMode>(request.RetrievalMode, ignoreCase: true, out var mode))
             tenant.Settings.RetrievalMode = mode;
@@ -124,8 +140,11 @@ public class TenantSettingsController(
         // Runtime config holds plaintext (in-memory only) — decrypt the stored ciphertext.
         var activeKey               = NullIfEmpty(encryption.DecryptSecret(tenant.Settings.LLMApiKey))       ?? runtimeConfig.ApiKey;
         var activeEmbeddingKey      = NullIfEmpty(encryption.DecryptSecret(tenant.Settings.EmbeddingApiKey)) ?? runtimeConfig.EmbeddingApiKey;
+        // Not coalesced to the previous runtime value: clearing the field must actually clear it,
+        // so the reranker falls back to the host key instead of keeping the old tenant one.
+        var activeRerankKey         = encryption.DecryptSecret(tenant.Settings.RerankApiKey);
 
-        runtimeConfig.Update(activeProvider, activeKey, activeModel, activeEmbeddingModel, activeEmbeddingProvider, activeEmbeddingKey);
+        runtimeConfig.Update(activeProvider, activeKey, activeModel, activeEmbeddingModel, activeEmbeddingProvider, activeEmbeddingKey, activeRerankKey);
 
         return Ok(new ApiResponse(true, null, this.GetTraceId()));
     }

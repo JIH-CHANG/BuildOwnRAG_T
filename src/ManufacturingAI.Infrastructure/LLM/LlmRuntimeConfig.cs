@@ -8,6 +8,7 @@ public sealed class LlmRuntimeConfig
     private volatile string _embeddingProvider = string.Empty;
     private volatile string _embeddingApiKey = string.Empty;
     private volatile string _embeddingModel = string.Empty;
+    private volatile string _rerankApiKey = string.Empty;
     private int _version = 0;
 
     public string Provider => _provider;
@@ -18,10 +19,13 @@ public sealed class LlmRuntimeConfig
     /// <summary>API key for the embedding provider — only needed when different from the LLM provider.</summary>
     public string EmbeddingApiKey => _embeddingApiKey;
     public string EmbeddingModel => _embeddingModel;
+    /// <summary>Cohere Rerank key for the current tenant; empty means fall back to Cohere:ApiKey.</summary>
+    public string RerankApiKey => _rerankApiKey;
     public int Version => _version;
 
     public void Update(string provider, string apiKey, string model,
-        string embeddingModel = "", string embeddingProvider = "", string embeddingApiKey = "")
+        string embeddingModel = "", string embeddingProvider = "", string embeddingApiKey = "",
+        string rerankApiKey = "")
     {
         _provider = provider;
         _apiKey = apiKey;
@@ -29,6 +33,7 @@ public sealed class LlmRuntimeConfig
         _embeddingProvider = embeddingProvider;
         _embeddingApiKey = embeddingApiKey;
         _embeddingModel = embeddingModel;
+        _rerankApiKey = rerankApiKey;
         Interlocked.Increment(ref _version);
     }
 }

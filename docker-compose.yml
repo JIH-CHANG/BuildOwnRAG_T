@@ -46,6 +46,9 @@ services:
       GEMINI_API_KEY: "${GEMINI_API_KEY:-${LLM_API_KEY:-}}"
       GEMINI_CHAT_MODEL: "${GEMINI_CHAT_MODEL:-gemini-2.0-flash}"
       GEMINI_EMBEDDING_MODEL: "${GEMINI_EMBEDDING_MODEL:-text-embedding-004}"
+      # Cohere Rerank (cross-encoder rerank stage). Without it the pipeline still
+      # answers, but chunks reach the LLM in unreranked RRF order.
+      Cohere__ApiKey: "${COHERE_API_KEY:-}"
       QaMemory__Folder: "/app/memory"
     volumes:
       # Feedback-driven QA memory (per-tenant .md files) must survive container rebuilds

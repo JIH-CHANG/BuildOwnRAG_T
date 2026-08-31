@@ -7,7 +7,7 @@ export const tenantApi = {
       .get<{ data: TenantAiSettings }>("/v1/tenant/settings/ai-model")
       .then(extractData),
 
-  updateAiSettings: (payload: { provider?: string; model?: string; embeddingProvider?: string; embeddingModel?: string; apiKey?: string; embeddingApiKey?: string; retrievalMode?: string }) =>
+  updateAiSettings: (payload: { provider?: string; model?: string; embeddingProvider?: string; embeddingModel?: string; apiKey?: string; embeddingApiKey?: string; rerankApiKey?: string; retrievalMode?: string }) =>
     apiClient.patch("/v1/tenant/settings/ai-model", payload),
 
   getOllamaModels: () =>

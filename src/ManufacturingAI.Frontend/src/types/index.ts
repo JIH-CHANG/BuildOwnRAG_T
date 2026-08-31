@@ -108,6 +108,11 @@ export interface TenantAiSettings {
   apiKeyMasked: string;
   embeddingApiKeySet: boolean;
   embeddingApiKeyMasked: string;
+  // Cohere rerank key. `fromHost` means no tenant key is saved but the deployment-level
+  // Cohere:ApiKey is set, so reranking still runs.
+  rerankApiKeySet: boolean;
+  rerankApiKeyMasked: string;
+  rerankApiKeyFromHost: boolean;
   retrievalMode: RetrievalMode;
 }
 
@@ -225,6 +230,20 @@ export interface RetrievedChunkDetail {
   vectorScore: number | null;
   bm25Score: number | null;
   fusionScore: number | null;
+  // Rank before reranking (RRF fusion order); null in Lite mode and on older rows.
+  fusionRank: number | null;
+  rerankScore: number | null;
+}
+
+// How much the rerank stage actually reordered retrieval over a date range.
+export interface RerankImpact {
+  totalQueries: number;
+  rerankedQueries: number;
+  appliedRate: number;
+  changedTopKRate: number;
+  avgPromotedPerQuery: number;
+  avgRankMovement: number;
+  avgTopRerankScore: number;
 }
 
 // A past query with its answer and the chunks that fed the LLM.
@@ -236,5 +255,7 @@ export interface RecentQuery {
   latencyMs: number;
   feedback: string | null;
   createdAt: string;
+  rerankApplied: boolean;
+  reranker: string;
   chunks: RetrievedChunkDetail[];
 }

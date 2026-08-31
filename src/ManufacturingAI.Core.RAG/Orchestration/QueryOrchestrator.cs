@@ -15,7 +15,7 @@ namespace ManufacturingAI.Core.RAG.Orchestration;
 
 public class QueryOrchestrator(
     IHybridRetriever retriever,
-    IRerankerFactory rerankerFactory,
+    IReranker reranker,
     ILLMService llmService,
     ICacheService cache,
     IRepository<Tenant> tenantRepository,
@@ -28,8 +28,8 @@ public class QueryOrchestrator(
     private const int RerankTopK = 5;
     private const double LowConfidenceThreshold = 0.4;
 
-    // Confidence blends the top reranked chunk's relevance (RerankScore, 0-1:
-    // cosine similarity or Cohere relevance_score) with answer length. RRF
+    // Confidence blends the top reranked chunk's relevance (RerankScore, 0-1: Cohere
+    // relevance_score, or the raw Qdrant cosine when rerank degraded) with answer length. RRF
     // FusionScore must not be used here — it is rank-based and tops out at ~0.033,
     // which would put every answer below the low-confidence threshold.
     private static double ComputeConfidence(List<RetrievedChunk> reranked, int answerLength)
@@ -70,19 +70,21 @@ public class QueryOrchestrator(
         }
 
         // 2. Retrieve candidate chunks via HybridRetriever. A wider candidate pool
-        // gives the reranker more to choose from (Cohere precision improves with
-        // more candidates; the cosine path still takes the top 5 either way).
+        // gives the reranker more to choose from — Cohere's precision improves with
+        // more candidates, so it is handed 20 rather than the 5 that reach the LLM.
         var retrieveRequest = new RetrieveRequest(
             TenantId: request.TenantId,
             Query: request.Question,
             TopK: RetrieveCandidates);
 
-        var candidates = await retriever.RetrieveAsync(retrieveRequest, ct);
+        // Materialized: the pre-rerank (fusion) order is logged alongside the final order so
+        // Analytics can show what the rerank stage actually moved.
+        var candidates = (await retriever.RetrieveAsync(retrieveRequest, ct)).ToList();
 
-        // 3. Select reranker based on TenantPlan (Free: Cosine, Professional+: Cohere)
+        // 3. Rerank the candidates down to RerankTopK. Same path for every tenant.
         var tenant = await GetTenantCachedAsync(request.TenantId, ct);
-        var reranker = rerankerFactory.GetReranker(tenant.Plan);
-        var reranked = (await reranker.RerankAsync(request.Question, candidates, RerankTopK, ct)).ToList();
+        var rerank = await reranker.RerankAsync(request.Question, candidates, RerankTopK, ct);
+        var reranked = rerank.Chunks.ToList();
 
         // 4. Build system prompt with context + feedback-driven QA memory
         var context = BuildContext(reranked);
@@ -128,7 +130,7 @@ public class QueryOrchestrator(
         }
 
         // 10. Persist QueryLog and record the answer into QA memory
-        await SaveQueryLogAsync(request, result, reranked, queryHash, ct);
+        await SaveQueryLogAsync(request, result, candidates, reranked, rerank, queryHash, ct);
         await qaMemory.RecordAnswerAsync(request.TenantId, request.Question, result.Answer, ct);
 
         RecordQueryMetrics(confidenceScore, isFromFallback, sw.ElapsedMilliseconds);
@@ -143,11 +145,11 @@ public class QueryOrchestrator(
 
         // Retrieval + rerank run synchronously up front; only LLM generation streams.
         var retrieveRequest = new RetrieveRequest(request.TenantId, request.Question, TopK: RetrieveCandidates);
-        var candidates = await retriever.RetrieveAsync(retrieveRequest, ct);
+        var candidates = (await retriever.RetrieveAsync(retrieveRequest, ct)).ToList();
 
         var tenant = await GetTenantCachedAsync(request.TenantId, ct);
-        var reranker = rerankerFactory.GetReranker(tenant.Plan);
-        var reranked = (await reranker.RerankAsync(request.Question, candidates, RerankTopK, ct)).ToList();
+        var rerank = await reranker.RerankAsync(request.Question, candidates, RerankTopK, ct);
+        var reranked = rerank.Chunks.ToList();
 
         var context = BuildContext(reranked);
         var memory = await qaMemory.BuildMemoryContextAsync(request.TenantId, request.Question, ct);
@@ -180,7 +182,7 @@ public class QueryOrchestrator(
             IsFromCache: false,
             IsFromFallback: isFromFallback,
             LatencyMs: sw.ElapsedMilliseconds);
-        var queryId = await SaveQueryLogAsync(request, result, reranked, QueryHashing.Compute(request.Question), ct);
+        var queryId = await SaveQueryLogAsync(request, result, candidates, reranked, rerank, QueryHashing.Compute(request.Question), ct);
         await qaMemory.RecordAnswerAsync(request.TenantId, request.Question, result.Answer, ct);
 
         RecordQueryMetrics(confidenceScore, isFromFallback, sw.ElapsedMilliseconds);
@@ -241,10 +243,20 @@ public class QueryOrchestrator(
     private async Task<Guid> SaveQueryLogAsync(
         QueryRequest request,
         QueryResult result,
+        List<RetrievedChunk> candidates,
         List<RetrievedChunk> chunks,
+        RerankOutcome rerank,
         string queryHash,
         CancellationToken ct)
     {
+        // Position of each chunk in the pre-rerank (RRF fusion) ordering. A final chunk whose
+        // fusion rank sits outside the top-K is one the reranker rescued; the gap between the
+        // two ranks is what the Analytics rerank-impact view aggregates.
+        var fusionRanks = candidates
+            .Select((c, i) => (c.ChunkId, Rank: i + 1))
+            .GroupBy(x => x.ChunkId)
+            .ToDictionary(g => g.Key, g => g.First().Rank);
+
         var log = new QueryLog
         {
             Id = Guid.NewGuid(),
@@ -261,8 +273,12 @@ public class QueryOrchestrator(
                 ContentExcerpt = c.Content.Length > 300 ? c.Content[..300] : c.Content,
                 VectorScore = c.VectorScore,
                 BM25Score = c.BM25Score,
-                FusionScore = c.FusionScore
+                FusionScore = c.FusionScore,
+                FusionRank = fusionRanks.TryGetValue(c.ChunkId, out var fr) ? fr : null,
+                RerankScore = c.RerankScore
             }).ToList(),
+            RerankApplied = rerank.Applied,
+            Reranker = rerank.Reranker,
             ConfidenceScore = result.ConfidenceScore,
             LatencyMs = result.LatencyMs,
             CreatedAt = DateTime.UtcNow

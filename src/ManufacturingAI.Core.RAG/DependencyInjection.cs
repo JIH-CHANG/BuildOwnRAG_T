@@ -18,18 +18,21 @@ public static class DependencyInjection
         services.AddScoped<ILiteRetriever, LiteRetriever>();
         services.AddScoped<IQueryOrchestrator, QueryOrchestrator>();
 
-        // cosine similarity rerank (sorts by VectorScore already returned by Qdrant)
-        services.AddSingleton<CosineSimilarityReranker>();
+        // Reranking is a single path for every tenant — no plan gating. Cohere Rerank
+        // (cross-encoder, one call for all candidates) does the work; FusionOrderReranker
+        // is only the degradation path when the API is unreachable or unconfigured.
+        var cohereOptions = new CohereRerankOptions(config["Cohere:ApiKey"] ?? string.Empty);
+        services.AddSingleton(cohereOptions);
+        services.AddSingleton<FusionOrderReranker>();
 
-        // Cohere Rerank API (one call for all chunks); falls back to cosine on error
-        var cohereApiKey = config["Cohere:ApiKey"] ?? string.Empty;
+        // Authorization is set per request, not here: the key can be the tenant's (saved
+        // from Settings -> AI Model) and must be re-read on every call.
         services.AddHttpClient<CohereReranker>(client =>
         {
             client.BaseAddress = new Uri("https://api.cohere.com/");
-            client.DefaultRequestHeaders.Add("Authorization", $"Bearer {cohereApiKey}");
         });
 
-        services.AddScoped<IRerankerFactory, RerankerFactory>();
+        services.AddTransient<IReranker>(sp => sp.GetRequiredService<CohereReranker>());
 
         // Feedback-driven QA memory (per-tenant markdown file injected into prompts)
         services.AddSingleton(config.GetSection("QaMemory").Get<QaMemoryOptions>() ?? new QaMemoryOptions());

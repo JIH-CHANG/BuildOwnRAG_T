@@ -40,8 +40,10 @@ export function AiModelPage() {
   const [retrievalModeOverride, setRetrievalModeOverride] = useState<RetrievalMode | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [embeddingApiKey, setEmbeddingApiKey] = useState("");
+  const [rerankApiKey, setRerankApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [showEmbeddingKey, setShowEmbeddingKey] = useState(false);
+  const [showRerankKey, setShowRerankKey] = useState(false);
 
   // Derive form values: user override takes precedence; fall back to server state
   const provider = providerOverride ?? settings?.provider ?? "";
@@ -99,7 +101,7 @@ export function AiModelPage() {
       const payload: {
         provider?: string; model?: string;
         embeddingProvider?: string; embeddingModel?: string; apiKey?: string;
-        embeddingApiKey?: string; retrievalMode?: string;
+        embeddingApiKey?: string; rerankApiKey?: string; retrievalMode?: string;
       } = {};
       if (provider && provider !== settings?.provider)                       payload.provider          = provider;
       if (model    && model    !== settings?.model)                          payload.model             = model;
@@ -107,6 +109,7 @@ export function AiModelPage() {
       if (embeddingModel && embeddingModel !== settings?.embeddingModel)     payload.embeddingModel    = embeddingModel;
       if (apiKey !== "")                                                     payload.apiKey            = apiKey;
       if (embeddingApiKey !== "")                                            payload.embeddingApiKey   = embeddingApiKey;
+      if (rerankApiKey !== "")                                               payload.rerankApiKey      = rerankApiKey;
       if (retrievalMode !== settings?.retrievalMode)                         payload.retrievalMode     = retrievalMode;
       return tenantApi.updateAiSettings(payload);
     },
@@ -117,6 +120,7 @@ export function AiModelPage() {
       toast.success("Settings saved");
       setApiKey("");
       setEmbeddingApiKey("");
+      setRerankApiKey("");
     },
     onError: (err) => toast.error(getErrorMessage(err)),
   });
@@ -164,6 +168,7 @@ export function AiModelPage() {
     embeddingModel !== (settings.embeddingModel ?? "") ||
     apiKey !== "" ||
     embeddingApiKey !== "" ||
+    rerankApiKey !== "" ||
     retrievalMode !== settings.retrievalMode;
 
   const handleProviderChange = (next: AiProvider) => {
@@ -359,6 +364,51 @@ export function AiModelPage() {
               {showEmbeddingKey ? <EyeOff size={15} /> : <Eye size={15} />}
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Rerank API Key — Hybrid only; Lite has no rerank stage. Falls back to the
+          deployment-level Cohere:ApiKey when the tenant leaves this empty. */}
+      {!isLite && (
+        <div>
+          <label htmlFor="rerank-api-key" className="mb-1.5 block text-sm font-medium text-slate-300">
+            Rerank API Key
+            <span className="ml-2 text-xs font-normal text-slate-500">(Cohere)</span>
+            {settings.rerankApiKeySet && (
+              <span className="ml-2 text-xs font-normal text-slate-500">current: {settings.rerankApiKeyMasked}</span>
+            )}
+            {!settings.rerankApiKeySet && settings.rerankApiKeyFromHost && (
+              <span className="ml-2 text-xs font-normal text-slate-500">using deployment key (COHERE_API_KEY)</span>
+            )}
+          </label>
+          <div className="relative">
+            <input
+              id="rerank-api-key"
+              type={showRerankKey ? "text" : "password"}
+              value={rerankApiKey}
+              onChange={(e) => setRerankApiKey(e.target.value)}
+              placeholder={settings.rerankApiKeySet ? "Enter new key to replace" : "Enter Cohere API key"}
+              className="w-full rounded-md border border-surface-border bg-surface px-3 py-2 pr-10 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+            <button type="button" onClick={() => setShowRerankKey((v) => !v)}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200">
+              {showRerankKey ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
+          {!settings.rerankApiKeySet && !settings.rerankApiKeyFromHost ? (
+            <p className="mt-1.5 flex items-start gap-1.5 text-xs text-amber-400">
+              <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+              <span>
+                Reranking is disabled. Retrieved chunks go to the LLM in fusion order with no
+                cross-encoder pass, which lowers answer precision. A free Cohere trial key is enough.
+              </span>
+            </p>
+          ) : (
+            <p className="mt-1.5 text-xs text-slate-500">
+              Cross-encoder pass that scores each retrieved chunk against the question and narrows
+              the candidates down to the ones sent to the LLM.
+            </p>
+          )}
         </div>
       )}
 

@@ -5,6 +5,7 @@ import type {
   ConfidenceDistribution,
   DailyQueryCount,
   RecentQuery,
+  RerankImpact,
   TopQuery,
 } from "@/types";
 
@@ -43,5 +44,19 @@ export const analyticsApi = {
       .get<{ data: RecentQuery[] }>("/v1/analytics/recent-queries", {
         params: { rangeType, top: String(top) },
       })
+      .then(extractData),
+
+  rerankImpact: (rangeType: AnalyticsRange) =>
+    apiClient
+      .get<{ data: RerankImpact }>("/v1/analytics/rerank-impact", {
+        params: { rangeType },
+      })
+      .then(extractData),
+
+  // Deletes the tenant's whole query history (all ranges, not just the selected one).
+  // Resolves to the number of rows removed. TenantAdmin only.
+  clearQueryLogs: () =>
+    apiClient
+      .delete<{ data: number }>("/v1/analytics/query-logs")
       .then(extractData),
 };

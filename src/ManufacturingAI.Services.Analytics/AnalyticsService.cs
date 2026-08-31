@@ -80,7 +80,28 @@ public record RetrievedChunkDetail(
     string ContentExcerpt,
     float? VectorScore,
     [property: JsonPropertyName("bm25Score")] float? BM25Score,
-    float? FusionScore);
+    float? FusionScore,
+    // Rank before reranking (RRF fusion order). Null in Lite mode and on rows written
+    // before rerank tracking existed; compare with Rank to see what the reranker moved.
+    int? FusionRank,
+    float? RerankScore);
+
+// How much the rerank stage actually changed retrieval, aggregated over a date range.
+// Only Hybrid queries count — Lite has no rerank stage and is excluded outright.
+public record RerankImpactResult(
+    int TotalQueries,
+    // Queries where the cross-encoder actually ran. The gap against TotalQueries is the
+    // degraded set: no Cohere key, or the API call failed.
+    int RerankedQueries,
+    double AppliedRate,
+    // Of the reranked queries, the share where the final top-K set is not the fusion top-K.
+    double ChangedTopKRate,
+    // Mean number of chunks per query that fusion ranked outside the top-K and rerank pulled in.
+    double AvgPromotedPerQuery,
+    // Mean |fusionRank - rank| across every chunk that reached the LLM.
+    double AvgRankMovement,
+    // Mean relevance of the top chunk, i.e. the term that drives the confidence score.
+    double AvgTopRerankScore);
 
 // A single past query with its answer and the chunks that fed it.
 public record RecentQueryResult(
@@ -91,6 +112,8 @@ public record RecentQueryResult(
     long LatencyMs,
     string? Feedback,
     DateTime CreatedAt,
+    bool RerankApplied,
+    string Reranker,
     List<RetrievedChunkDetail> Chunks);
 
 // ── Interface ────────────────────────────────────────────────────────────────
@@ -102,6 +125,8 @@ public interface IAnalyticsService
     Task<ConfidenceDistributionResult> GetConfidenceDistributionAsync(Guid tenantId, DateRange range, CancellationToken ct = default);
     Task<IEnumerable<DailyQueryCount>> GetQueryTrendAsync(Guid tenantId, DateRange range, CancellationToken ct = default);
     Task<IEnumerable<RecentQueryResult>> GetRecentQueriesAsync(Guid tenantId, int top, DateRange range, CancellationToken ct = default);
+    Task<RerankImpactResult> GetRerankImpactAsync(Guid tenantId, DateRange range, CancellationToken ct = default);
+    Task<int> ClearQueryLogsAsync(Guid tenantId, CancellationToken ct = default);
 }
 
 // ── Implementation ───────────────────────────────────────────────────────────
@@ -251,13 +276,77 @@ public class AnalyticsService(
             LatencyMs: l.LatencyMs,
             Feedback: l.Feedback?.ToString(),
             CreatedAt: l.CreatedAt,
+            RerankApplied: l.RerankApplied,
+            Reranker: l.Reranker,
             Chunks: l.RetrievedChunks
                 .OrderBy(c => c.Rank)
                 .Select(c => new RetrievedChunkDetail(
                     c.ChunkId, c.Rank, c.SourceTitle, c.ContentExcerpt,
-                    c.VectorScore, c.BM25Score, c.FusionScore))
+                    c.VectorScore, c.BM25Score, c.FusionScore,
+                    c.FusionRank, c.RerankScore))
                 .ToList()))
             .ToList();
+    }
+
+    public async Task<RerankImpactResult> GetRerankImpactAsync(
+        Guid tenantId, DateRange range, CancellationToken ct = default)
+    {
+        var key = CacheKey(tenantId, "rerank-impact", range);
+        var cached = await cache.GetAsync<RerankImpactResult>(key, ct);
+        if (cached is not null) return cached;
+
+        // Lite queries are tagged "none" and have no rerank stage — counting them would
+        // drag the applied rate down for a pipeline that was never meant to rerank.
+        var logs = (await queryLogRepository.GetRecentAsync(tenantId, range.From, range.To, int.MaxValue, ct))
+            .Where(l => l.Reranker != "none")
+            .ToList();
+
+        var applied = logs.Where(l => l.RerankApplied).ToList();
+
+        // Movement is only meaningful where both ranks were recorded, which excludes rows
+        // written before this tracking existed.
+        var moved = applied
+            .Select(l => l.RetrievedChunks.Where(c => c.FusionRank is not null).ToList())
+            .Where(cs => cs.Count > 0)
+            .ToList();
+
+        var changedTopK = moved.Count(cs => cs.Any(c => c.FusionRank > cs.Count));
+        var promoted = moved.Count == 0 ? 0d
+            : moved.Average(cs => cs.Count(c => c.FusionRank > cs.Count));
+        var movement = moved.SelectMany(cs => cs).ToList();
+        var avgMovement = movement.Count == 0 ? 0d
+            : movement.Average(c => Math.Abs(c.FusionRank!.Value - c.Rank));
+
+        var topScores = applied
+            .Select(l => l.RetrievedChunks.OrderBy(c => c.Rank).FirstOrDefault()?.RerankScore)
+            .Where(v => v is not null)
+            .Select(v => (double)v!.Value)
+            .ToList();
+
+        var result = new RerankImpactResult(
+            TotalQueries: logs.Count,
+            RerankedQueries: applied.Count,
+            AppliedRate: logs.Count == 0 ? 0 : Math.Round((double)applied.Count / logs.Count, 4),
+            ChangedTopKRate: moved.Count == 0 ? 0 : Math.Round((double)changedTopK / moved.Count, 4),
+            AvgPromotedPerQuery: Math.Round(promoted, 2),
+            AvgRankMovement: Math.Round(avgMovement, 2),
+            AvgTopRerankScore: topScores.Count == 0 ? 0 : Math.Round(topScores.Average(), 4));
+
+        await cache.SetAsync(key, result, CacheTtl, ct);
+        return result;
+    }
+
+    // Deletes this tenant's entire query history. Every analytics figure is derived from
+    // QueryLog, so the cached aggregates have to go with it — otherwise the dashboard keeps
+    // serving the pre-wipe numbers for up to CacheTtl and looks like the clear did nothing.
+    //
+    // Scope note: this clears analytics only. The Redis answer cache and the per-tenant QA
+    // memory markdown are separate stores and are deliberately left alone.
+    public async Task<int> ClearQueryLogsAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        var deleted = await queryLogRepository.DeleteByTenantAsync(tenantId, ct);
+        await cache.RemoveByPatternAsync($"analytics:{tenantId}:*", ct);
+        return deleted;
     }
 }
 
