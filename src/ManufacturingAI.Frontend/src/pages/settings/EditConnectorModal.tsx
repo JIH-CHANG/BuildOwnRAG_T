@@ -23,7 +23,7 @@ interface EditConnectorModalProps {
 }
 
 export function EditConnectorModal({ connectorId, onClose, onResult }: EditConnectorModalProps) {
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(connectorId !== null);
   const [type, setType] = useState<ConnectorType>("googledrive");
   const [displayName, setDisplayName] = useState("");
   const [isEnabled, setIsEnabled] = useState(true);
@@ -34,22 +34,33 @@ export function EditConnectorModal({ connectorId, onClose, onResult }: EditConne
 
   const patch = (p: Partial<ConnectorFieldsValue>) => setFields((f) => ({ ...f, ...p }));
 
+  // ConnectorsPage keys this component by the connector being edited, so every open mounts a
+  // fresh instance and the initial state above *is* the reset — no setState pass needed here.
+  // The cancelled flag keeps a slow response for a previously edited connector from landing
+  // on top of a newer one.
   useEffect(() => {
     if (!connectorId) return;
-    setLoading(true);
-    setError(null);
-    setReplaceSettings(false);
-    setFields(emptyFields);
+    let cancelled = false;
+
     connectorsApi
       .get(connectorId)
       .then((c) => {
+        if (cancelled) return;
         setType(c.connectorType as ConnectorType);
         setDisplayName(c.displayName);
         setIsEnabled(c.isEnabled);
         setSyncInterval(c.syncIntervalMinutes);
       })
-      .catch((err) => setError(getErrorMessage(err)))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (!cancelled) setError(getErrorMessage(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [connectorId]);
 
   const mutation = useMutation({

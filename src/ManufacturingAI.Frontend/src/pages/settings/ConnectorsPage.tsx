@@ -190,6 +190,7 @@ export function ConnectorsPage() {
       />
 
       <EditConnectorModal
+        key={editId ?? "closed"}
         connectorId={editId}
         onClose={() => setEditId(null)}
         onResult={(success, message) => {
